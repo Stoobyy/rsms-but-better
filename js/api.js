@@ -315,3 +315,78 @@ export async function certificates() {
   const empty = rows.length === 0 || rows.every((r) => /no certificates/i.test(r.text));
   return { empty, rows: empty ? [] : rows };
 }
+
+/* ---------- Feedback.asp → semester feedback forms ---------- */
+export const COURSE_FEEDBACK_URL = new URL('../Examcf/Varify.asp?f=n', BASE).href;
+
+/** Home.asp links out to whichever feedback forms are open: Feedback.asp?fn=<form>&cc=<class code>. */
+export async function feedbackForms() {
+  const doc = await page('Home.asp');
+  const forms = [];
+  for (const a of doc.querySelectorAll('a[href*="Feedback.asp"]')) {
+    const href = a.getAttribute('href') || '';
+    const fn = href.match(/[?&]fn=([^&]+)/i)?.[1];
+    const cc = href.match(/[?&]cc=([^&]+)/i)?.[1];
+    if (!fn || forms.some((f) => f.fn === fn)) continue;
+    forms.push({ fn: decodeURIComponent(fn), cc: decodeURIComponent(cc || ''), label: txt(a) || decodeURIComponent(fn).replace(/_/g, ' ') });
+  }
+  return forms;
+}
+
+/**
+ * One feedback form: the questions, and the subjects still awaiting a submission.
+ * The Subject_Code dropdown only lists subjects you haven't submitted yet, so an
+ * empty list means the form is done.
+ */
+export async function feedbackForm(fn, cc) {
+  const doc = await page('Feedback.asp', { params: { fn, cc } });
+  const hidden = {};
+  for (const h of doc.querySelectorAll('input[type=hidden]')) if (h.name) hidden[h.name] = h.value;
+
+  const pending = options(doc, 'Subject_Code').map((o) => {
+    // value is `{classCode}${subjectCode}${teacherCode}`; label is `Subject - TEACHER`.
+    const [classCode, subjectCode, teacher] = o.value.split('$');
+    const suffix = ` - ${teacher || ''}`.trim();   // "- SMINUI", or just "-" when no teacher is listed
+    const name = clean(o.label.trim().endsWith(suffix) ? o.label.trim().slice(0, -suffix.length) : o.label);
+    return { value: o.value, name, classCode, subjectCode, teacher: teacher || null };
+  });
+
+  const questions = [];
+  for (const tr of doc.querySelectorAll('tr')) {
+    const cells = cellsOf(tr);
+    if (!/^\d+$/.test(txt(cells[0]))) continue;
+    const radios = tr.querySelectorAll('input[type=radio]');
+    if (!radios.length) continue;
+    questions.push({
+      no: Number(txt(cells[0])),
+      id: radios[0].name,
+      text: txt(cells[1]),
+      options: cells.slice(2).map((c) => { const i = c.querySelector('input[type=radio]'); return i ? { value: i.value, label: txt(c) } : null; }).filter(Boolean),
+    });
+  }
+  const remarks = [...doc.querySelectorAll('textarea')].map((t) => t.name).filter(Boolean);
+  return { fn, cc, hidden, pending, questions, remarks };
+}
+
+/**
+ * Rating 3 (best) / 2 (okay) / 1 (terrible) → the value this question actually offers.
+ * Option 1 is always the best (value 4) and the last is the worst (value 0); questions
+ * with 3 or 2 options skip the in-between values, so "okay" takes 2 where it exists and
+ * rounds up to the best option where it doesn't (the yes/no questions).
+ */
+export function ratingValue(question, rating) {
+  const vals = question.options.map((o) => o.value);
+  if (rating >= 3) return vals[0];
+  if (rating <= 1) return vals[vals.length - 1];
+  return vals.includes('2') ? '2' : vals[0];
+}
+
+/** Submit one subject's feedback. Irreversible — the subject drops off `pending` afterwards. */
+export async function submitFeedback(form, subjectValue, rating, remarks = ['', '']) {
+  const body = { ...form.hidden, Subject_Code: subjectValue };
+  for (const q of form.questions) body[q.id] = ratingValue(q, rating);
+  form.remarks.forEach((name, i) => { body[name] = remarks[i] ?? ''; });
+  body.B1 = ' SUBMIT FEEDBACK ';
+  await page('Feedback_Reg.asp', { form: body });
+  return true;
+}

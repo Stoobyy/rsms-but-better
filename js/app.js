@@ -18,7 +18,7 @@ const cached = (key, fn, { ttl = 5 * 60 * 1000 } = {}) => {
 const invalidate = () => cache.clear();
 
 const routes = {
-  '': overview, attendance, marks, splitup, results, calendar, activity, notices, fees, profile,
+  '': overview, attendance, marks, splitup, results, calendar, activity, feedback, notices, fees, profile,
 };
 const NAV = [
   { group: 'Academics' },
@@ -30,6 +30,7 @@ const NAV = [
   { group: 'Campus' },
   { id: 'calendar', label: 'Calendar', icon: 'calendar' },
   { id: 'activity', label: 'Activity points', icon: 'activity' },
+  { id: 'feedback', label: 'Feedback forms', icon: 'feedback' },
   { id: 'notices', label: 'Notices', icon: 'notices' },
   { id: 'fees', label: 'Fees & certificates', icon: 'fees' },
   { id: 'profile', label: 'Profile', icon: 'profile' },
@@ -138,6 +139,56 @@ async function renderRoute() {
     setPage(page, 'Something went wrong', errorBox(e));
   }
   window.scrollTo({ top: 0 });
+  showUpdateBanner();
+}
+
+/* ============================================================
+   Update check — the extension can't update itself, so just tell people when a newer version exists
+   ============================================================ */
+const REPO = 'Stoobyy/rsms-but-better';
+const RELEASES = `https://github.com/${REPO}/releases/latest`;
+const CHECK_EVERY = 6 * 60 * 60 * 1000;
+const newer = (a, b) => {   // is version a newer than b?
+  const pa = String(a).split('.').map(Number), pb = String(b).split('.').map(Number);
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) > (pb[i] || 0);
+  return false;
+};
+const store = { get: (k) => { try { return localStorage.getItem('rsms.update.' + k); } catch { return null; } },
+                set: (k, v) => { try { localStorage.setItem('rsms.update.' + k, v); } catch { /* private mode */ } } };
+
+async function latestVersion() {
+  const last = Number(store.get('checked') || 0);
+  if (Date.now() - last < CHECK_EVERY && store.get('latest')) return store.get('latest');
+  // raw.githubusercontent, not api.github.com: the API's 60 req/hr limit is per IP, and campus shares a few IPs.
+  const res = await fetch(`https://raw.githubusercontent.com/${REPO}/master/manifest.json`, { cache: 'no-store', credentials: 'omit' });
+  if (!res.ok) throw new Error('update check failed');
+  const v = (await res.json()).version;
+  store.set('latest', v); store.set('checked', String(Date.now()));
+  return v;
+}
+
+async function showUpdateBanner() {
+  const installed = document.documentElement.dataset.version;
+  if (!installed || document.getElementById('update')) return;
+  let latest;
+  try { latest = await latestVersion(); } catch { return; }
+  if (!newer(latest, installed) || store.get('dismissed') === latest) return;
+  const main = document.querySelector('.main');
+  if (!main || document.getElementById('update')) return;
+  main.insertAdjacentHTML('afterbegin', html`
+    <div class="update" id="update">
+      <div><b>v${latest} is available</b> <span class="dim">— you have v${installed}</span></div>
+      <details><summary>How to update</summary>
+        <ol><li>Download the zip and unzip it over your current rsms-but-better folder.</li>
+        <li>Open <code>chrome://extensions</code> and click ↻ on rsms but better.</li>
+        <li>Refresh this page.</li></ol></details>
+      <div class="actions"><a class="btn primary sm" href="${RELEASES}" target="_blank" rel="noopener">Download</a>
+      <button class="btn ghost sm" id="updateDismiss">Later</button></div>
+    </div>`.__raw);
+  document.getElementById('updateDismiss').addEventListener('click', () => {
+    store.set('dismissed', latest);
+    document.getElementById('update')?.remove();
+  });
 }
 
 function setPage(page, title, body, { subtitle, controls } = {}) {
@@ -627,6 +678,151 @@ async function activity(page) {
   };
   await draw();
 }
+
+/* ============================================================
+   Feedback forms
+   ============================================================ */
+const RATINGS = [
+  { v: 3, label: 'Best', tone: 'green', eg: 'Yes · More than 90% · Excellent' },
+  { v: 2, label: 'Okay', tone: 'amber', eg: 'Partially · 70 to 80% · Good' },
+  { v: 1, label: 'Terrible', tone: 'red', eg: 'No · Less than 60% · Very Poor' },
+];
+
+async function feedback(page) {
+  let forms = null, fn = pref('fb.form'), form = null;
+  const picks = new Map();   // subject value -> rating, only for ticked subjects
+
+  const draw = async () => {
+    const body = setPage(page, 'Feedback forms', skeleton(2), {
+      subtitle: 'Pick the subjects, pick a rating for each, submit them in one go.',
+      controls: forms && forms.length > 1 ? select('form', forms.map((f) => ({ value: f.fn, label: f.label })), fn) : '',
+    });
+    page.querySelector('#form')?.addEventListener('change', (e) => { fn = e.target.value; pref('fb.form', fn); form = null; picks.clear(); draw(); });
+    try {
+      if (!forms) {
+        forms = await cached('fb:forms', api.feedbackForms);
+        if (!forms.length) { body.innerHTML = withCourseFeedback(empty('No feedback forms open', 'RSMS is not running a semester feedback right now.')).__raw; return; }
+        if (!forms.some((f) => f.fn === fn)) fn = forms[0].fn;
+        return draw();
+      }
+      const meta = forms.find((f) => f.fn === fn);
+      if (!form) form = await cached(`fb:${fn}`, () => api.feedbackForm(meta.fn, meta.cc));
+
+      if (!form.pending.length) {
+        body.innerHTML = withCourseFeedback(html`
+          <div class="card"><div class="empty"><b>All done</b>Every subject on this form has been submitted.</div></div>`).__raw;
+        return;
+      }
+
+      const allPicked = form.pending.every((s) => picks.has(s.value));
+      body.innerHTML = withCourseFeedback(html`
+        <div class="card">
+          <div class="section-title" style="padding:18px 20px 0">
+            <h2>${form.pending.length} subject${form.pending.length === 1 ? '' : 's'} pending</h2>
+            <label class="small" style="cursor:pointer"><input type="checkbox" id="all" ${allPicked ? 'checked' : ''}> Select all</label>
+          </div>
+          <ul class="list fb-list">
+            ${form.pending.map((s) => html`
+              <li class="${picks.has(s.value) ? 'selected' : ''}">
+                <input type="checkbox" class="pick" data-v="${s.value}" ${picks.has(s.value) ? 'checked' : ''}>
+                <div class="grow">
+                  <div class="title">${s.name}</div>
+                  <div class="meta">${s.teacher || 'No teacher listed'} · ${s.subjectCode}</div>
+                </div>
+                <div class="seg rate" data-v="${s.value}">
+                  ${RATINGS.map((r) => html`<button data-r="${r.v}" class="${picks.get(s.value) === r.v ? 'active' : ''}" title="${r.eg}">${r.label}</button>`)}
+                </div>
+              </li>`)}
+          </ul>
+          <div class="fb-foot">
+            <span class="dim small">${picks.size} selected · ${form.questions.length} questions each</span>
+            <button class="btn primary" id="go" ${picks.size ? '' : 'disabled'}>Review${picks.size ? ` ${picks.size}` : ''}</button>
+          </div>
+        </div>`).__raw;
+
+      body.querySelector('#all').addEventListener('change', (e) => {
+        if (e.target.checked) for (const s of form.pending) picks.set(s.value, picks.get(s.value) ?? 3);
+        else picks.clear();
+        draw();
+      });
+      body.querySelectorAll('.pick').forEach((c) => c.addEventListener('change', (e) => {
+        const v = e.target.dataset.v;
+        if (e.target.checked) picks.set(v, picks.get(v) ?? 3); else picks.delete(v);
+        draw();
+      }));
+      body.querySelectorAll('.seg.rate').forEach((sg) => sg.addEventListener('click', (e) => {
+        const b = e.target.closest('button'); if (!b) return;
+        picks.set(sg.dataset.v, Number(b.dataset.r));   // rating a subject also selects it
+        draw();
+      }));
+      body.querySelector('#go').addEventListener('click', confirmStep);
+    } catch (e) { if (e instanceof api.SessionError) throw e; body.innerHTML = errorBox(e).__raw; }
+  };
+
+  // Step 2 — show exactly what is about to be sent before anything fires.
+  const confirmStep = () => {
+    const chosen = form.pending.filter((s) => picks.has(s.value));
+    const body = setPage(page, 'Confirm feedback', html`
+      <div class="note" style="margin-bottom:14px">This submits to RSMS and <b>cannot be undone</b>. The two remark boxes are left blank.</div>
+      <div class="card">
+        <div class="table-wrap"><table class="table">
+          <thead><tr><th>Subject</th><th>Teacher</th><th>Rating</th><th>Answers</th></tr></thead>
+          <tbody>${chosen.map((s) => { const r = RATINGS.find((x) => x.v === picks.get(s.value)); return html`
+            <tr><td class="strong">${s.name}</td><td class="dim">${s.teacher || '—'}</td>
+            <td>${pill(r.label, r.tone)}</td>
+            <td class="dim mono">${form.questions.map((q) => api.ratingValue(q, r.v)).join(' ')}</td></tr>`; })}
+          </tbody></table></div>
+      </div>
+      <div class="fb-foot" style="padding:16px 0 0">
+        <button class="btn" id="back">Back</button>
+        <button class="btn primary" id="send">Submit ${chosen.length} form${chosen.length === 1 ? '' : 's'}</button>
+      </div>
+      <div id="progress"></div>`, { subtitle: 'Answers column shows the option value each of the 15 questions will get.' });
+    body.querySelector('#back').addEventListener('click', draw);
+    body.querySelector('#send').addEventListener('click', () => send(chosen, body));
+  };
+
+  // Step 3 — one subject at a time, so a failure part-way through is visible and nothing double-sends.
+  const send = async (chosen, body) => {
+    body.querySelector('#send').disabled = true;
+    body.querySelector('#back').disabled = true;
+    const log = body.querySelector('#progress');
+    const done = [];
+    for (const s of chosen) {
+      log.innerHTML = html`<div class="section note">Submitting ${done.length + 1} of ${chosen.length} — ${s.name}…</div>`.__raw;
+      try {
+        await api.submitFeedback(form, s.value, picks.get(s.value));
+        done.push({ s, ok: true });
+      } catch (e) {
+        done.push({ s, ok: false, err: e.message });
+      }
+    }
+    cache.delete(`fb:${fn}`);
+    form = null; picks.clear();
+    log.innerHTML = html`
+      <div class="section">
+        <div class="card"><ul class="list">${done.map((d) => html`
+          <li><div class="grow"><div class="title">${d.s.name}</div>${d.ok ? '' : html`<div class="meta">${d.err}</div>`}</div>
+          ${d.ok ? pill('Submitted', 'green') : pill('Failed', 'red')}</li>`)}</ul></div>
+        <div style="margin-top:14px"><button class="btn ${done.every((d) => d.ok) ? 'primary' : ''}" id="again">Back to the form</button></div>
+      </div>`.__raw;
+    log.querySelector('#again').addEventListener('click', draw);
+  };
+
+  await draw();
+}
+
+const withCourseFeedback = (content) => html`
+  ${content}
+  <div class="section">
+    <div class="card pad" style="display:flex;align-items:center;gap:16px;flex-wrap:wrap">
+      <div style="flex:1;min-width:220px">
+        <div class="strong">Course feedback</div>
+        <div class="dim small">A separate RSET system with its own sign-in.</div>
+      </div>
+      <a class="btn" href="${api.COURSE_FEEDBACK_URL}" target="_blank" rel="noopener">Open course feedback ${icon.external}</a>
+    </div>
+  </div>`;
 
 /* ============================================================
    Notices

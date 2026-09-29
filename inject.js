@@ -23,7 +23,7 @@ const LOGIN = 'https://www.rajagiritech.ac.in/stud/KTU/Student/studentlogin/logi
   // document in place, which leaves Chrome render-blocked and never paints.
   const url = (p) => chrome.runtime.getURL(p);
   document.open();
-  document.write(`<!doctype html><html lang="en"><head>
+  document.write(`<!doctype html><html lang="en" data-version="${chrome.runtime.getManifest().version}"><head>
       <meta charset="utf-8">
       <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
       <meta name="color-scheme" content="light dark">
