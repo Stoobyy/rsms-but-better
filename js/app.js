@@ -91,6 +91,7 @@ function renderLogin(err) {
       </div>
     </div>`);
   document.getElementById('loginBtn').addEventListener('click', (e) => { e.currentTarget.textContent = 'Opening Google…'; });
+  showUpdateBanner();
 }
 
 async function doLogout() {
@@ -178,9 +179,11 @@ async function showUpdateBanner() {
   let latest;
   try { latest = await latestVersion(); } catch { return; }
   if (!newer(latest, installed) || store.get('dismissed') === latest) return;
-  const main = document.querySelector('.main');
-  if (!main || document.getElementById('update')) return;
-  main.insertAdjacentHTML('afterbegin', html`
+  // Signed in: top of the main column. Signed out: inside the sign-in card, so people stuck on an old
+  // version's broken login still find out.
+  const host = document.querySelector('.main') || document.querySelector('.login .card');
+  if (!host || document.getElementById('update')) return;
+  host.insertAdjacentHTML('afterbegin', html`
     <div class="update" id="update">
       <div><b>v${latest} is available</b> <span class="dim">— you have v${installed}</span></div>
       <details><summary>How to update</summary>

@@ -338,6 +338,7 @@ table.table { width: 100%; border-collapse: collapse; font-variant-numeric: tabu
 .update ol { margin: 8px 0 2px; padding-left: 20px; }
 .update code { font-family: var(--mono); font-size: 12px; }
 .update .actions { display: flex; gap: 6px; }
+.login .update { margin: 0 0 22px; text-align: left; }
 
 /* ---------- feedback ---------- */
 .fb-list li { gap: 12px; flex-wrap: wrap; }
