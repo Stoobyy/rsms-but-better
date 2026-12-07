@@ -51,42 +51,46 @@ async function boot() {
   mount(app, html`<div class="login"><div class="card" style="text-align:center;color:var(--text-3)">Checking session…</div></div>`);
   try {
     const me = await api.home();
-    if (me.name) { state.me = { ...me, uid: localStorage.getItem('rsms.uid') }; return renderRoute(); }
+    state.me = me; sessionCheckedAt = Date.now();
+    fillUid();
+    return renderRoute();
   } catch { /* not logged in */ }
   renderLogin();
 }
 
+// The UID isn't on Home.asp; FileUp.php has it as "Student Id". Best effort, for the user chip.
+async function fillUid() {
+  try {
+    const { fields } = await cached('profile', api.profile);
+    const uid = fields['Student Id'] || fields['Student ID'];
+    if (uid && state.me) { state.me.uid = uid; document.querySelectorAll('.userchip .sub').forEach((el) => { el.textContent = uid; }); }
+  } catch { /* ignore */ }
+}
+
+// Logged-out portal pages don't redirect, they just render empty. Re-check the session (Home.asp)
+// when a route renders and the last check is stale, so an expired session shows the sign-in screen
+// instead of blank pages.
+let sessionCheckedAt = 0;
+const SESSION_TTL = 2 * 60 * 1000;
+async function ensureSession() {
+  if (Date.now() - sessionCheckedAt < SESSION_TTL) return;
+  await api.home(); // throws SessionError when logged out
+  sessionCheckedAt = Date.now();
+}
+
 function renderLogin(err) {
-  const remembered = localStorage.getItem('rsms.uid') || '';
+  state.me = null; sessionCheckedAt = 0;
   mount(app, html`
     <div class="login">
-      <form class="card fade-in" id="loginForm">
+      <div class="card fade-in">
         <div class="brand"><span class="mark">R</span>rsms <em>but better</em></div>
         <h1>Sign in</h1>
-        <p>Use your college UID — the part before <b>@rajagiri.edu.in</b>.</p>
+        <p>Use your college Google account (<b>@rajagiri.edu.in</b>). You’ll come straight back here.</p>
         ${err ? html`<div class="error" style="margin-bottom:14px">${err}</div>` : ''}
-        <div class="field">
-          <input id="uid" name="uid" autocomplete="username" autocapitalize="off" spellcheck="false" placeholder="u2xxxxxx" value="${remembered}" autofocus />
-          <span class="suffix">@rajagiri.edu.in</span>
-        </div>
-        <button class="btn primary" type="submit" id="loginBtn">Continue</button>
-      </form>
+        <a class="btn primary" style="width:100%;justify-content:center" href="${api.GOOGLE_LOGIN}" id="loginBtn">Sign in with Google</a>
+      </div>
     </div>`);
-  const form = document.getElementById('loginForm');
-  form.addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const btn = document.getElementById('loginBtn');
-    btn.disabled = true; btn.textContent = 'Signing in…';
-    try {
-      const me = await api.login(form.uid.value);
-      localStorage.setItem('rsms.uid', me.uid);
-      state.me = me; invalidate();
-      location.hash = '#/';
-      renderRoute();
-    } catch (e2) {
-      renderLogin(e2.message);
-    }
-  });
+  document.getElementById('loginBtn').addEventListener('click', (e) => { e.currentTarget.textContent = 'Opening Google…'; });
 }
 
 async function doLogout() {
@@ -132,6 +136,7 @@ async function renderRoute() {
   document.getElementById('logoutM')?.addEventListener('click', doLogout);
   const page = document.getElementById('page');
   try {
+    await ensureSession();
     await routes[name](page, ...params);
   } catch (e) {
     if (e instanceof api.SessionError) return renderLogin(e.message);

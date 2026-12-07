@@ -3,7 +3,10 @@
 const LOGIN = 'https://www.rajagiritech.ac.in/stud/KTU/Student/studentlogin/login.php';
 
 (async () => {
-  const file = location.pathname.toLowerCase().split('/').pop();
+  const path = location.pathname.toLowerCase();
+  // Google sign-in (login.php, auth.php, callback.php) belongs to the portal — never take it over.
+  if (path.includes('/studentlogin/')) return;
+  const file = path.split('/').pop();
   // Receipts open in a new tab from the remake's Fees page — leave them as the portal renders them.
   if (file === 'receipt.asp') return;
   if (new URLSearchParams(location.search).has('original')) return;

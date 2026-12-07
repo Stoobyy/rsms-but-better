@@ -3,6 +3,14 @@
 All verified against a live session. The extension runs on the portal's own origin, so every
 request below is a plain same-origin `fetch()` that carries the session cookies.
 
+## Auth
+
+Google OAuth only (changed 2026-12). `studentlogin/auth.php?action=login` → Google → `studentlogin/callback.php`
+→ `Home.asp`. The old UID/password handshakes (`stud_varify.asp`, `varify.asp`, `Session_Setter.php`) now just
+redirect to a Google login page. Logged out, pages still return 200 with empty data (`Home.asp` shows an empty
+"Logged In User :"), so the app re-checks `Home.asp` every couple of minutes. The extension never runs on
+`studentlogin/*`.
+
 ## Reports
 
 | View            | Request                                                        | Notes |

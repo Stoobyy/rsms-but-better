@@ -3,6 +3,7 @@
 A Chrome extension that replaces the RSET student portal (RSMS) with a cleaner UI. Same data,
 same login, no backend — it runs on the portal's own pages and reads them for you.
 
+Sign in with your college Google account (`@rajagiri.edu.in`) — the portal's own Google login; the extension takes over once you land back on RSMS.
 
 ## Install
 

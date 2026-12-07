@@ -30,8 +30,8 @@ async function request(path, { method = 'GET', params, form } = {}) {
 }
 
 async function page(path, opts = {}) {
-  const { doc } = await request(path, opts);
-  if (doc.querySelector('form[action="varify.asp"]') || /Sign in with Google/i.test(doc.body?.textContent || '')) throw new SessionError();
+  const { res, doc } = await request(path, opts);
+  if (/\/(studentlogin|googlelogin)\//i.test(res.url) || /Sign in with Google/i.test(doc.body?.textContent || '')) throw new SessionError();
   // <br> carries no whitespace in textContent ("and<br>National" → "andNational"); make it a space.
   if (!opts.keepBreaks) doc.querySelectorAll('br').forEach((br) => br.replaceWith(' '));
   return doc;
@@ -54,25 +54,24 @@ const options = (doc, name) => [...doc.querySelectorAll(`select[name="${name}"] 
   .map((o) => ({ value: clean(o.value || o.textContent), label: txt(o) }))
   .filter((o) => o.value && !/^-?select-?$/i.test(o.label));
 
-/* ---------- auth ---------- */
-export async function login(uidRaw) {
-  const uid = String(uidRaw || '').trim().replace(/@.*$/, '').toLowerCase();
-  if (!/^[a-z0-9._-]{2,40}$/.test(uid)) throw new Error('Enter your UID — the part before @rajagiri.edu.in.');
-  const { res } = await request('stud_varify.asp', { form: { email: `${uid}@rajagiri.edu.in` } });
-  if (/stat=No/i.test(res.url)) throw new Error('RSMS doesn’t recognise that UID.');
-  await request('Session_Setter.php', { params: { SVal: uid } });
-  const me = await home();
-  if (!me.name) throw new Error('RSMS didn’t open a session. Try again.');
-  return { uid, ...me };
-}
+/* ---------- auth ----------
+   Sign-in is Google OAuth on the portal itself (studentlogin/auth.php → Google → callback.php →
+   Home.asp). The old UID/password handshakes (stud_varify.asp, varify.asp) now just redirect to the
+   Google login, so the remake sends people there and picks up once the portal has a session. */
+export const GOOGLE_LOGIN = new URL('studentlogin/auth.php?action=login', BASE).href;
 export async function logout() { try { await request('Logout.asp'); } catch { /* ignore */ } }
 
 /* ---------- Home.asp → { name, photo } ---------- */
 export async function home() {
   const doc = await page('Home.asp');
-  const m = txt(doc.querySelector('.scroller')).match(/Logged In User\s*:\s*(.*)$/i);
+  // The name used to sit in .scroller; fall back to the page text in case the markup moved.
+  const m = txt(doc.querySelector('.scroller')).match(/Logged In User\s*:\s*(.*)$/i)
+    // Logged out, the text runs straight on: "Logged In User : Opportunities & Announcements…".
+    || txt(doc.body).match(/Logged In User\s*:\s*(?!Opportunities\b)([A-Za-z][A-Za-z .'-]*?)(?=\s+Opportunities\b|\s*$)/);
   const img = doc.querySelector('img[src*="Photo/"]');
-  return { name: m ? clean(m[1]) : '', photo: img ? new URL(img.getAttribute('src'), BASE).href : null };
+  // Logged out, Home.asp still renders (200) with an empty "Logged In User :".
+  if (!m || !clean(m[1])) throw new SessionError();
+  return { name: clean(m[1]), photo: img ? new URL(img.getAttribute('src'), BASE).href : null };
 }
 
 /* ---------- FileUp.php → profile fields ---------- */
