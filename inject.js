@@ -25,8 +25,14 @@ const LOGIN = 'https://www.rajagiritech.ac.in/stud/KTU/Student/studentlogin/logi
   // window.stop() first — open() is a no-op on a stopped document — and don't gut the aborted
   // document in place, which leaves Chrome render-blocked and never paints.
   const url = (p) => chrome.runtime.getURL(p);
+  // Apply the saved theme before first paint, via an inline MAIN-WORLD script that reads the same
+  // localStorage app.js (also main-world) writes the toggle to — a content-script read here can hit
+  // a different store, which is what left the page dark while the toggle said light. 'auto'/unset
+  // leaves no attribute, so prefers-color-scheme decides. app.js re-applies on boot to be sure.
+  const themeBoot = `<script>try{var t=localStorage.getItem('rsms.theme');if(t==='light'||t==='dark')document.documentElement.setAttribute('data-theme',t);}catch(e){}</scr`+`ipt>`;
   document.open();
   document.write(`<!doctype html><html lang="en" data-version="${chrome.runtime.getManifest().version}"><head>
+      ${themeBoot}
       <meta charset="utf-8">
       <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
       <meta name="color-scheme" content="light dark">

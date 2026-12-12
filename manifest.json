@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "rsms but better",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "description": "A cleaner RSET student portal. Replaces RSMS pages with a redesigned UI that reads the same data.",
   "icons": { "128": "icon.png" },
   "action": {

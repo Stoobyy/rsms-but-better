@@ -45,6 +45,52 @@ function route() {
 window.addEventListener('hashchange', () => renderRoute());
 
 /* ============================================================
+   Theme — Auto (follow the OS) → Light → Dark. inject.js sets data-theme up front
+   from the same key, so there's no flash before this runs.
+   ============================================================ */
+const THEMES = ['auto', 'light', 'dark'];
+const themeIcon = { auto: 'auto', light: 'sun', dark: 'moon' };
+const themeLabel = { auto: 'Auto', light: 'Light', dark: 'Dark' };
+const getTheme = () => { try { return localStorage.getItem('rsms.theme') || 'auto'; } catch { return 'auto'; } };
+function applyTheme(t) {
+  if (t === 'auto') document.documentElement.removeAttribute('data-theme');
+  else document.documentElement.setAttribute('data-theme', t);
+}
+// Compact cycling button, for the dense sidebar / mobile bar.
+function themeBtn() {
+  const t = getTheme();
+  return html`<button class="theme" title="Theme: ${themeLabel[t]} — click to change" aria-label="Theme: ${themeLabel[t]}">${icon[themeIcon[t]]}</button>`;
+}
+// Segmented Auto / Light / Dark, for the roomy sign-in card.
+function themeSeg() {
+  const cur = getTheme();
+  return html`<div class="theme-seg" role="group" aria-label="Theme">
+    ${THEMES.map((t) => html`<button type="button" data-set-theme="${t}" class="${t === cur ? 'active' : ''}" aria-pressed="${t === cur}">${icon[themeIcon[t]]}<span>${themeLabel[t]}</span></button>`)}
+  </div>`;
+}
+// One place to change the theme; keeps every toggle on screen (button + seg) in step.
+function setTheme(next) {
+  try { localStorage.setItem('rsms.theme', next); } catch { /* private mode */ }
+  applyTheme(next);
+  document.querySelectorAll('.theme').forEach((btn) => {
+    btn.title = `Theme: ${themeLabel[next]} — click to change`; btn.setAttribute('aria-label', `Theme: ${themeLabel[next]}`);
+    btn.innerHTML = icon[themeIcon[next]].__raw;
+  });
+  document.querySelectorAll('.theme-seg button').forEach((b) => {
+    const on = b.dataset.setTheme === next;
+    b.classList.toggle('active', on); b.setAttribute('aria-pressed', on);
+  });
+}
+function wireTheme(root) {
+  const cycle = () => setTheme(THEMES[(THEMES.indexOf(getTheme()) + 1) % THEMES.length]);
+  root.querySelectorAll('.theme').forEach((btn) => btn.addEventListener('click', cycle));
+  root.querySelectorAll('.theme-seg button').forEach((b) => b.addEventListener('click', () => setTheme(b.dataset.setTheme)));
+}
+// Authoritative: apply the saved theme from the same (page) store the toggle writes to, so the
+// rendered theme always matches what the toggle shows — regardless of what inject.js managed to set.
+applyTheme(getTheme());
+
+/* ============================================================
    Boot / auth
    ============================================================ */
 async function boot() {
@@ -88,9 +134,11 @@ function renderLogin(err) {
         <p>Use your college Google account (<b>@rajagiri.edu.in</b>). You’ll come straight back here.</p>
         ${err ? html`<div class="error" style="margin-bottom:14px">${err}</div>` : ''}
         <a class="btn primary" style="width:100%;justify-content:center" href="${api.GOOGLE_LOGIN}" id="loginBtn">Sign in with Google</a>
+        <div class="theme-foot"><span>Theme</span>${themeSeg()}</div>
       </div>
     </div>`);
   document.getElementById('loginBtn').addEventListener('click', (e) => { e.currentTarget.textContent = 'Opening Google…'; });
+  wireTheme(app);
   showUpdateBanner();
 }
 
@@ -116,11 +164,12 @@ function shell(active, content) {
         <div class="userchip">
           ${me?.photo ? html`<img class="avatar" src="${me.photo}" alt="" />` : html`<div class="avatar"></div>`}
           <div class="who"><div class="name">${titleCase(me?.name)}</div><div class="sub">${me?.uid || 'Student'}</div></div>
+          ${themeBtn()}
           <button id="logout" title="Sign out">${icon.logout}</button>
         </div>
       </aside>
       <main class="main"><div class="page fade-in" id="page">
-        <div class="mobile-top"><div class="brand" style="padding:0"><span class="mark">R</span>rsms <em>but better</em></div><button class="btn ghost sm" id="logoutM">Sign out</button></div>
+        <div class="mobile-top"><div class="brand" style="padding:0"><span class="mark">R</span>rsms <em>but better</em></div><div class="mobile-actions">${themeBtn()}<button class="btn ghost sm" id="logoutM">Sign out</button></div></div>
         ${content}
       </div></main>
       <nav class="tabbar">
@@ -135,6 +184,7 @@ async function renderRoute() {
   mount(app, shell(name, skeleton(3)));
   document.getElementById('logout')?.addEventListener('click', doLogout);
   document.getElementById('logoutM')?.addEventListener('click', doLogout);
+  wireTheme(app);
   const page = document.getElementById('page');
   try {
     await ensureSession();
